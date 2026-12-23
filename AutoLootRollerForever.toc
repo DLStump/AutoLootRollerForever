@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Auto Loot Roller Forever
+## Notes: Choose group loot rolls by quality, with a Need List for specific items.
+## Author: Codex
+## Version: 1.1.1
+## SavedVariables: AutoLootRollerForeverDB
+
+AutoLootRollerForever.lua
