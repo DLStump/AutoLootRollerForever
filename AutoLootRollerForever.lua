@@ -109,7 +109,7 @@ local function RemoveAnsweredPrompt(id)
 end
 
 local function CleanupRoll(id, roll, retry)
-    if rolls[id] and rolls[id] ~= roll then return end
+    if rolls[id] ~= roll then return end
 
     -- A successful Lua call alone doesn't prove the client accepted a roll.
     -- Never take away a choice that the client still considers outstanding.
@@ -125,7 +125,8 @@ local function CleanupRoll(id, roll, retry)
 
     if roll.confirmed then
         local popup = StaticPopup_FindVisible("CONFIRM_LOOT_ROLL")
-        if popup and popup.data == id and popup.data2 == roll.choice then
+        if popup and canaccessallvalues(popup.data, popup.data2)
+            and popup.data == id and popup.data2 == roll.choice then
             StaticPopup_Hide("CONFIRM_LOOT_ROLL", id)
         end
     end
@@ -161,6 +162,7 @@ local function StartRoll(id, duration)
         -- Blizzard reuses one exclusive dialog. Don't replace a manual decision.
         local popup = StaticPopup_FindVisible("CONFIRM_LOOT_ROLL")
         if popup then
+            if not canaccessallvalues(popup.data, popup.data2) then return end
             local previous = rolls[popup.data]
             if not previous or not previous.confirmed or previous.choice ~= popup.data2 then
                 return
@@ -282,6 +284,7 @@ local function CreateOptions()
     local scroll = CreateFrame("ScrollFrame", "AutoLootRollerForeverNeedList", panel, "InputScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", help, "BOTTOMLEFT", 5, -14)
     scroll:SetSize(500, 132)
+    scroll:EnableMouse(true)
     scroll.CharCount:Hide()
     local edit = scroll.EditBox
     edit:SetWidth(482)
@@ -289,6 +292,7 @@ local function CreateOptions()
     edit:SetMultiLine(true)
     edit:SetAutoFocus(false)
     edit:EnableMouse(true)
+    ScrollingEdit_OnLoad(edit)
     edit:HookScript("OnTextChanged", function(self)
         local text = self:GetText()
         if text ~= db.needList then
