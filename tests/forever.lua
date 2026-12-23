@@ -8,6 +8,7 @@ local function eq(actual, expected, description)
 end
 
 local events, panel, dropdowns, edit, shifted, lastCategory
+local window, separateEdit, openButton, doneButton, activeChat, blockClose, feedback
 local Widget = {}
 local function widget()
     return setmetatable({ scripts = {}, text = "", visible = true }, { __index = Widget })
@@ -20,7 +21,12 @@ function Widget:Hide()
     self.visible = false
     if self.scripts.OnHide then self.scripts.OnHide(self) end
 end
-function Widget:IsVisible() return self.visible and panel.visible end
+function Widget:Show()
+    self.visible = true
+    if self.scripts.OnShow then self.scripts.OnShow(self) end
+end
+function Widget:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+function Widget:SetFocus() self.focus = true end
 function Widget:CreateFontString() return widget() end
 function Widget:SetText(text)
     self.text = text
@@ -50,13 +56,21 @@ function Widget:Choose(key)
     self.choices[key]()
     self:GenerateMenu()
 end
-for _, method in ipairs({"SetSize", "SetWidth", "SetPoint", "SetFontObject", "SetMultiLine", "SetAutoFocus", "EnableMouse"}) do
+for _, method in ipairs({"SetSize", "SetWidth", "SetPoint", "SetFontObject", "SetMultiLine", "SetAutoFocus", "EnableMouse",
+        "SetClampedToScreen", "SetMovable", "RegisterForDrag", "SetToplevel", "Raise"}) do
     Widget[method] = noop
 end
 
+UIParent = widget()
 function CreateFrame(kind, name, parent, template)
     local f = widget()
+    f.parent = parent
     if not name and kind == "Frame" then events = f
+    elseif template == "BasicFrameTemplateWithInset" then
+        window = f
+        f.TitleText = widget()
+    elseif kind == "Button" then
+        if parent == window then doneButton = f else openButton = f end
     elseif kind == "DropdownButton" then
         assert(template == "WowStyle1DropdownTemplate")
         dropdowns[#dropdowns + 1] = f
@@ -64,8 +78,9 @@ function CreateFrame(kind, name, parent, template)
     elseif kind == "CheckButton" then f.Text = widget()
     elseif kind == "ScrollFrame" then
         assert(template == "InputScrollFrameTemplate")
-        edit = widget()
-        f.EditBox, f.CharCount = edit, widget()
+        f.EditBox, f.CharCount = widget(), widget()
+        f.EditBox.parent = f
+        if parent == window then separateEdit = f.EditBox else edit = f.EditBox end
     end
     return f
 end
@@ -75,7 +90,14 @@ Settings = {
         return {GetID = function() return 127 end}
     end,
     RegisterAddOnCategory = noop,
-    OpenToCategory = function(id) lastCategory = id; panel.visible = true; panel:OnRefresh() end,
+    OpenToCategory = function(id) lastCategory = id; panel:Show(); panel:OnRefresh() end,
+}
+SettingsPanel = {
+    Close = function(_, skipMenu)
+        assert(skipMenu == true)
+        if not blockClose then panel:Hide() end
+    end,
+    IsShown = function() return panel.visible end,
 }
 function hooksecurefunc(target, name, hook)
     local original = target[name]
@@ -86,7 +108,7 @@ function hooksecurefunc(target, name, hook)
     end
 end
 function IsModifiedClick(key) return shifted and key == "CHATLINK" end
-DEFAULT_CHAT_FRAME, SlashCmdList = { AddMessage = noop }, {}
+DEFAULT_CHAT_FRAME, SlashCmdList = { AddMessage = function(_, message) feedback = message end }, {}
 C_Container = {GetContainerItemID = function() return 101 end}
 local timers = {}
 C_Timer = { After = function(delay, fn) table.insert(timers, {delay, fn}) end }
@@ -140,8 +162,10 @@ end
 local db, slash
 local function loadAddon(saved)
     calls, confirmations, pending, dropdowns, timers = {}, {}, {}, {}, {}
+    UISpecialFrames, window, separateEdit, activeChat = {}, nil, nil, nil
     AutoLootRollerForeverDB = saved
     StackSplitFrame, ChatFrameUtil = widget(), {InsertLink = function() return false end}
+    ChatFrameUtil.GetActiveWindow = function() return activeChat end
     GroupLootContainer = {rollFrames = {}, waitingRolls = {}}
     GamepadGroupLootRollFrame = {waitingRolls = {}, RemoveRoll = function(self, id)
         assert(self.waitingRolls[1].rollID == id)
@@ -179,23 +203,65 @@ eq(panel.enabled.checked, true, "slash command refreshed checkbox")
 
 local itemLink = link(101, "Linked Ring")
 edit:SetText("  Typed Blade  \r\n[Silver Staff]\n103")
+blockClose = true
+openButton.scripts.OnClick()
+eq(window, nil, "respect Options with unapplied settings")
+blockClose = false
+openButton.scripts.OnClick()
+eq(panel.visible, false, "leave Options first")
+eq(window.parent, UIParent, "editor is independent of Options")
+eq(separateEdit:IsVisible(), true, "usable with Options hidden")
+eq(separateEdit:GetText(), edit:GetText(), "same saved list")
+eq(UISpecialFrames[1], "AutoLootRollerForeverNeedWindow", "Escape can close the window")
 shifted = true
 ChatFrameUtil.InsertLink(itemLink)
 eq(db.needList, "  Typed Blade  \r\n[Silver Staff]\n103", "ignore unfocused click")
-edit.focus = true
+separateEdit:SetFocus()
 ChatFrameUtil.InsertLink("|Hspell:42|h[Spell]|h")
 ChatFrameUtil.InsertLink(secret)
 eq(ChatFrameUtil.InsertLink(itemLink), false, "preserve chat return value")
 ChatFrameUtil.InsertLink(itemLink)
 eq(db.needList, "  Typed Blade  \r\n[Silver Staff]\n103\n" .. itemLink .. "\n", "insert once on own line")
+eq(edit:GetText(), db.needList, "link also appears in Options")
 StackSplitFrame.owner = {GetBagID = function() return 0 end, GetID = function() return 1 end}
 StackSplitFrame.scripts.OnShow(StackSplitFrame)
 eq(StackSplitFrame.visible, false, "split prompt for captured link suppressed")
 tick()
-panel:Hide()
+ChatFrameUtil.InsertLink(link(101, "Different name"))
+eq(db.needList:find("Different name"), nil, "separate editor skips existing item IDs")
+tick()
+activeChat = widget()
+ChatFrameUtil.InsertLink(link(999, "For chat"))
+eq(db.needList:find("999"), nil, "active chat keeps its link")
+activeChat = nil
+doneButton.scripts.OnClick()
 ChatFrameUtil.InsertLink(link(999, "Other Ring"))
-eq(edit.focus, false, "hide releases focus")
+eq(separateEdit.focus, false, "hide releases focus")
 eq(db.needList:find("999"), nil, "ignore hidden click")
+local originalText = db.needList
+slash("add")
+eq(feedback:find("/alr add", 1, true) ~= nil, true, "empty add gives instructions")
+slash("add |Hspell:42|h[Spell]|h")
+slash("add " .. itemLink .. " " .. link(199, "Another"))
+slash("add " .. link(101, "Same ID"))
+slash("add Typed Blade")
+eq(db.needList, originalText, "ignore invalid and duplicate additions")
+slash("ADD   Case Sensitive Sword  ")
+slash("add 104")
+local newLink = "|cnIQ4:|Hitem:105:0:0|h[Ring of Light]|h|r"
+slash("add " .. newLink)
+eq(db.needList, originalText .. "Case Sensitive Sword\n104\n" .. newLink .. "\n", "chat adds name, ID and link verbatim")
+slash("list")
+eq(separateEdit:IsVisible(), true, "list command opens standalone editor")
+eq(panel.visible, false, "list doesn't open Options")
+eq(#UISpecialFrames, 1, "reuse same editor")
+eq(separateEdit:GetText(), db.needList, "command additions visible")
+separateEdit:SetText(db.needList .. "Standalone Blade")
+slash("add Final Blade")
+eq(separateEdit:GetText():match("Standalone Blade\nFinal Blade\n$") ~= nil, true, "separate appended lines")
+slash("")
+eq(window.visible, false, "Options closes floating editor")
+eq(edit:GetText(), db.needList, "Options shows all changes")
 dropdowns[1]:Choose("PASS")
 dropdowns[2]:Choose("GREED")
 dropdowns[3]:Choose("NEED")
@@ -231,6 +297,8 @@ item.q = 2
 for _, case in ipairs({
     {"Typed Blade"}, {"Silver Staff"}, {"Linked Ring"},
     {"Different text", link(101, "Different text")}, {"Another", link(103, "Another")},
+    {"Case Sensitive Sword"}, {"Standalone Blade"}, {"Final Blade"},
+    {"Changed name", link(104, "Changed name")}, {"Changed name", link(105, "Changed name")},
 }) do
     item.name, item.link = case[1], case[2]
     start(1, "override " .. case[1])
@@ -246,6 +314,12 @@ item.name = "Typed Blade"
 start(1, "override manual quality")
 edit:SetText("")
 start(nil, "clearing invalidates cache")
+slash("add Typed Blade")
+start(1, "quick add invalidates cache immediately")
+slash("list")
+separateEdit:SetText("")
+start(nil, "separate editor removal updates rolls immediately")
+window:Hide()
 item.q = 4
 slash("off")
 start(nil, "disabled")

@@ -24,6 +24,8 @@ end
 local db, panel, category
 local rolls = {}
 local needIDs, needNames
+local needWindow
+local needEditors = {}
 
 local function InitializeDatabase()
     if type(AutoLootRollerForeverDB) ~= "table" then
@@ -46,19 +48,24 @@ local function ItemID(text)
     return text and (text:match("item:(%d+)") or text:match("^%s*(%d+)%s*$"))
 end
 
+local function ParseNeedEntry(line)
+    local id = ItemID(line)
+    -- Keep the displayed name as a fallback when a link isn't available.
+    local name = line:match("%[([^%]]+)%]")
+    if not name and not id then
+        name = line:match("^%s*(.-)%s*$")
+    end
+    return id, name
+end
+
 local function RebuildNeedList()
     needIDs, needNames = {}, {}
     for line in db.needList:gmatch("[^\r\n]+") do
-        local id = ItemID(line)
+        local id, name = ParseNeedEntry(line)
         if id then
             needIDs[id] = true
         end
 
-        -- Keep the displayed name as a fallback when a link isn't available.
-        local name = line:match("%[([^%]]+)%]")
-        if not name and not id then
-            name = line:match("^%s*(.-)%s*$")
-        end
         if name and name ~= "" then
             needNames[name] = true
         end
@@ -191,15 +198,66 @@ local function StartRoll(id, duration)
     end)
 end
 
-local function InstallLinkHook(edit)
+local function RefreshNeedEditors()
+    for _, edit in ipairs(needEditors) do
+        if edit:GetText() ~= db.needList then
+            edit:SetText(db.needList)
+            edit:SetCursorPosition(0)
+        end
+    end
+end
+
+local function SaveNeedList(text)
+    if text == db.needList then return end
+    db.needList = text
+    needIDs, needNames = nil, nil
+    RefreshNeedEditors()
+end
+
+local function AddNeedItem(entry, edit)
+    if entry == "" or entry:find("[\r\n]") or entry:find("|H.-|H")
+        or (entry:find("|", 1, true) and not entry:match("|Hitem:%d+[^|]*|h%[.-%]|h")) then
+        DEFAULT_CHAT_FRAME:AddMessage("Type /alr add followed by a space, then Shift-click one item or type its name or ID.")
+        return
+    end
+
+    if not needIDs then RebuildNeedList() end
+    local id, name = ParseNeedEntry(entry)
+    if (id and needIDs[id]) or (not id and needNames[name]) then
+        DEFAULT_CHAT_FRAME:AddMessage(entry .. " is already on the Need List.")
+        return
+    end
+    local text = db.needList
+    local separator = text ~= "" and not text:match("[\r\n]$") and "\n" or ""
+    local line = separator .. entry .. "\n"
+    if edit then
+        -- Keep the caret at the new line and let OnTextChanged save the edit.
+        edit:SetCursorPosition(#text)
+        edit:Insert(line)
+    else
+        SaveNeedList(text .. line)
+        DEFAULT_CHAT_FRAME:AddMessage("Added " .. entry .. " to the Need List.")
+    end
+end
+
+local function InstallLinkHook()
     -- Item clicks in bags and chat both go through ChatFrameUtil. A secure
     -- post-hook leaves the client's link handler and return value intact.
     local insertedID
     hooksecurefunc(ChatFrameUtil, "InsertLink", function(link)
-        if not edit:IsVisible() or not edit:HasFocus() or not IsModifiedClick("CHATLINK")
-            or not canaccessvalue(link) or type(link) ~= "string" then
+        if not IsModifiedClick("CHATLINK") or not canaccessvalue(link) or type(link) ~= "string" then
             return
         end
+        -- Let the chat box collect links for /alr add and normal messages.
+        if ChatFrameUtil.GetActiveWindow() then return end
+        local edit
+        for _, candidate in ipairs(needEditors) do
+            if candidate:IsVisible() and candidate:HasFocus() then
+                edit = candidate
+                break
+            end
+        end
+        if not edit then return end
         local id = link:match("|Hitem:(%d+)")
         if not id or insertedID == id then return end
 
@@ -207,10 +265,7 @@ local function InstallLinkHook(edit)
         insertedID = id
         C_Timer.After(0, function() insertedID = nil end)
 
-        local text = edit:GetText()
-        local separator = text ~= "" and not text:match("[\r\n]$") and "\n" or ""
-        edit:SetCursorPosition(#text)
-        edit:Insert(separator .. link .. "\n")
+        AddNeedItem(link, edit)
     end)
 
     -- Shift-click on a bag stack also requests a split if chat didn't consume it.
@@ -256,6 +311,67 @@ local function CreateDropdown(row, previous)
     return dropdown
 end
 
+local function CreateNeedEditor(parent, name, width, height)
+    local scroll = CreateFrame("ScrollFrame", name, parent, "InputScrollFrameTemplate")
+    scroll:SetSize(width, height)
+    scroll:EnableMouse(true)
+    scroll.CharCount:Hide()
+    local edit = scroll.EditBox
+    edit:SetWidth(width - 18)
+    edit:SetFontObject(ChatFontNormal)
+    edit:SetMultiLine(true)
+    edit:SetAutoFocus(false)
+    edit:EnableMouse(true)
+    ScrollingEdit_OnLoad(edit)
+    edit:HookScript("OnTextChanged", function(self) SaveNeedList(self:GetText()) end)
+    parent:HookScript("OnHide", function() edit:ClearFocus() end)
+    needEditors[#needEditors + 1] = edit
+    return scroll
+end
+
+local function CreateNeedWindow()
+    -- A normal UIParent frame can stay open alongside bags and chat.
+    local name = "AutoLootRollerForeverNeedWindow"
+    local window = CreateFrame("Frame", name, UIParent, "BasicFrameTemplateWithInset")
+    window:Hide()
+    window:SetSize(426, 306)
+    window:SetPoint("CENTER", UIParent, "CENTER", -120, 30)
+    window.TitleText:SetText(TITLE .. " - Need List")
+    window:SetToplevel(true)
+    window:SetClampedToScreen(true)
+    window:SetMovable(true)
+    window:EnableMouse(true)
+    window:RegisterForDrag("LeftButton")
+    window:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    window:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    table.insert(UISpecialFrames, name)
+
+    local help = window:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    help:SetPoint("TOPLEFT", 18, -36)
+    help:SetWidth(390)
+    help:SetJustifyH("LEFT")
+    help:SetText("Open your bags, click the box, then Shift-click items or chat links. You can also type one item name or ID per line.")
+    local scroll = CreateNeedEditor(window, name .. "Scroll", 380, 170)
+    scroll:SetPoint("TOPLEFT", 23, -82)
+
+    local status = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    status:SetPoint("BOTTOMLEFT", 18, 20)
+    status:SetText("Changes save automatically.")
+    local done = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+    done:SetSize(86, 23)
+    done:SetPoint("BOTTOMRIGHT", -14, 13)
+    done:SetText(DONE or "Done")
+    done:SetScript("OnClick", function() window:Hide() end)
+    return window
+end
+
+local function OpenNeedWindow()
+    if not needWindow then needWindow = CreateNeedWindow() end
+    RefreshNeedEditors()
+    needWindow:Show()
+    needWindow:Raise()
+end
+
 local function CreateOptions()
     panel = CreateFrame("Frame", "AutoLootRollerForeverOptionsPanel", UIParent)
     panel:Hide()
@@ -278,38 +394,30 @@ local function CreateOptions()
     local note = Label("Default Prompt leaves the choice to you. If Need is unavailable, the addon tries Greed. If Greed is unavailable, it passes.",
         "GameFontHighlightSmall", previous, -114, -18, 510)
     local heading = Label("Need List", "GameFontNormal", note, 0, -22)
-    local help = Label("Click the box, then type item names or Shift-click items to add links. Use one item per line. Listed items roll Need before the quality rules apply.",
+    local help = Label("Type one item name or ID per line. Listed items roll Need before quality rules. To add links from your bags or chat, open the separate window or use /alr add outside Options.",
         "GameFontHighlightSmall", heading, 0, -6, 510)
 
-    local scroll = CreateFrame("ScrollFrame", "AutoLootRollerForeverNeedList", panel, "InputScrollFrameTemplate")
+    local scroll = CreateNeedEditor(panel, "AutoLootRollerForeverNeedList", 500, 132)
     scroll:SetPoint("TOPLEFT", help, "BOTTOMLEFT", 5, -14)
-    scroll:SetSize(500, 132)
-    scroll:EnableMouse(true)
-    scroll.CharCount:Hide()
-    local edit = scroll.EditBox
-    edit:SetWidth(482)
-    edit:SetFontObject(ChatFontNormal)
-    edit:SetMultiLine(true)
-    edit:SetAutoFocus(false)
-    edit:EnableMouse(true)
-    ScrollingEdit_OnLoad(edit)
-    edit:HookScript("OnTextChanged", function(self)
-        local text = self:GetText()
-        if text ~= db.needList then
-            db.needList = text
-            needIDs, needNames = nil, nil
-        end
+    local open = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    open:SetPoint("TOPLEFT", scroll, "BOTTOMLEFT", -5, -16)
+    open:SetSize(199, 24)
+    open:SetText("Open Separate Window")
+    open:SetScript("OnClick", function()
+        -- Use the normal close path so WoW can handle any unapplied settings.
+        SettingsPanel:Close(true)
+        if not SettingsPanel:IsShown() then OpenNeedWindow() end
     end)
-    panel:SetScript("OnHide", function() edit:ClearFocus() end)
-    InstallLinkHook(edit)
+    Label("or type /alr list outside Options", "GameFontHighlightSmall", open, 211, 18)
+    panel:SetScript("OnShow", function()
+        if needWindow then needWindow:Hide() end
+    end)
+    InstallLinkHook()
 
     function panel:OnRefresh()
         enabled:SetChecked(db.enabled)
         for _, dropdown in ipairs(dropdowns) do dropdown:GenerateMenu() end
-        if edit:GetText() ~= db.needList then
-            edit:SetText(db.needList)
-            edit:SetCursorPosition(0)
-        end
+        RefreshNeedEditors()
     end
 
     function panel:OnDefault()
@@ -353,9 +461,14 @@ SLASH_AUTOLOOTROLLERFOREVER1 = "/alr"
 SLASH_AUTOLOOTROLLERFOREVER2 = "/autolootroller"
 SLASH_AUTOLOOTROLLERFOREVER3 = "/autolootrollerforever"
 SlashCmdList.AUTOLOOTROLLERFOREVER = function(message)
-    if not db then return end
-    local command = (message or ""):lower():match("^%s*(.-)%s*$")
-    if command == "on" or command == "off" then
+    if not db or not canaccessvalue(message) then return end
+    local command, entry = (message or ""):match("^%s*(%S*)%s*(.-)%s*$")
+    command = command:lower()
+    if command == "add" then
+        AddNeedItem(entry)
+    elseif command == "list" and entry == "" then
+        OpenNeedWindow()
+    elseif (command == "on" or command == "off") and entry == "" then
         db.enabled = command == "on"
         panel.enabled:SetChecked(db.enabled)
         DEFAULT_CHAT_FRAME:AddMessage(TITLE .. (db.enabled and " enabled." or " disabled."))

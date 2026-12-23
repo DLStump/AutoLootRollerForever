@@ -27,7 +27,22 @@ The addon accepts bind-on-pickup confirmations only for its own automatic Need o
 
 ## Need List
 
-Click inside the box, then type an item name or Shift-click an item in your bags or a link in chat. Each Shift-click appends a link on its own line. Use one item per line and press Escape when finished.
+### Add one item from chat
+
+1. Close Options and open your bags.
+2. Press Enter and type `/alr add` followed by **one space**.
+3. Shift-click an item in your bags or an item link in chat. Check that its link appears after the command.
+4. Press Enter. The addon confirms the addition locally.
+
+You can skip Shift-click entirely by typing a full item name or a numeric ID, for example `/alr add Righteous Orb` or `/alr add 12811`. Add one item per command. If the item ID is already listed, the addon skips the duplicate.
+
+### Edit several items
+
+Type `/alr list` to open a movable window alongside your bags and chat. You can also click **Open Separate Window** in the addon panel to leave Options and open the same editor.
+
+Open your bags first, click inside the list, then Shift-click items to append their links. Drag the title bar to move the window. Delete a line to remove an item. Changes save immediately, and **Done** closes the window.
+
+The box in Options shares the same list. Use it for typing and editing. Forever prevents access to other windows while Options is open.
 
 Links match by item ID first, with the displayed name as a fallback. You can also enter a numeric item ID, a name in brackets, or a plain name. Match the spelling and capitalization in your client.
 
@@ -36,6 +51,8 @@ A match selects **Need** before any quality rule, including **Default Prompt** a
 ## Commands and saved settings
 
 - `/alr` opens the panel.
+- `/alr add` followed by an item link, name or ID adds one item.
+- `/alr list` opens the separate Need List window.
 - `/alr on` enables automatic rolls.
 - `/alr off` pauses all automatic rolls, including the Need List, without clearing your rules.
 
@@ -43,8 +60,8 @@ A match selects **Need** before any quality rule, including **Default Prompt** a
 
 ## Compatibility and checks
 
-Version **1.1.1** is the Forever port of [AutoLootRoller 1.1.1](https://github.com/DLStump/AutoLootRoller/tree/494f691467ab3f55fe3d5f22797d685d7efc05ef). It uses its own settings and targets [Forever 1.60.1 build 71619](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/version.txt), [interface 16001](https://warcraft.wiki.gg/wiki/TOC_format).
+Version **1.1.2** adds the separate editor and the chat command. It keeps your existing Forever settings and Need List. This port of [AutoLootRoller 1.1.1](https://github.com/DLStump/AutoLootRoller/tree/494f691467ab3f55fe3d5f22797d685d7efc05ef) targets [Forever 1.60.1 build 71619](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/version.txt), [interface 16001](https://warcraft.wiki.gg/wiki/TOC_format).
 
 Run `lua5.1 tests/forever.lua` from the repository root for offline tests with simulated WoW events. The install ZIP contains just the addon and both README files.
 
-For an in-game check, set one quality rule and add a typed name and a Shift-clicked link. Type `/reload` and reopen `/alr` to check persistence. In a group, verify a normal prompt, a list override, and both manual and automatic bind-on-pickup confirmations with items your group agrees to test.
+For an in-game check, add an item with `/alr add` and a second one in `/alr list`. Type `/reload` and check that both appear in `/alr`. Remove any test entries before joining a group.
